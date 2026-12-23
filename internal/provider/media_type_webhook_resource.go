@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/gringolito/terraform-provider-zabbix/internal/client"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -207,17 +208,8 @@ func (r *MediaTypeWebhookResource) Update(ctx context.Context, req resource.Upda
 		return
 	}
 
-	var state MediaTypeWebhookModel
-	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
-	if resp.Diagnostics.HasError() {
-		return
-	}
-
-	// Merge state values into plan for any parameter whose value wasn't changed.
-	resp.Diagnostics.Append(restoreWebhookParamValues(ctx, &data, state.Parameters)...)
-	if resp.Diagnostics.HasError() {
-		return
-	}
+	// Save the planned parameter values: the read-after-write below clears them.
+	// Don't take them from prior state, which holds "" after an import.
 	savedParams := data.Parameters
 
 	mt, diags := webhookModelToMediaType(ctx, data)
@@ -322,7 +314,9 @@ func mediaTypeToWebhookModel(ctx context.Context, mt *client.MediaType, m *Media
 }
 
 // restoreWebhookParamValues copies sensitive parameter values from prior into model,
-// matching by parameter name. Parameters not in prior keep their current value.
+// matching by parameter name, and puts the parameters in prior's order, since
+// Zabbix doesn't guarantee the order it returns them in. Parameters not in prior
+// keep their current value and go last, in the order Zabbix returned them.
 func restoreWebhookParamValues(ctx context.Context, m *MediaTypeWebhookModel, prior types.List) diag.Diagnostics {
 	var diags diag.Diagnostics
 	if prior.IsNull() || prior.IsUnknown() || m.Parameters.IsNull() || m.Parameters.IsUnknown() {
@@ -336,15 +330,22 @@ func restoreWebhookParamValues(ctx context.Context, m *MediaTypeWebhookModel, pr
 		return diags
 	}
 
-	priorValues := make(map[string]types.String, len(priorParams))
-	for _, p := range priorParams {
-		priorValues[p.Name.ValueString()] = p.Value
+	priorIndex := make(map[string]int, len(priorParams))
+	for i, p := range priorParams {
+		priorIndex[p.Name.ValueString()] = i
+	}
+	rank := func(p WebhookParameterModel) int {
+		if i, ok := priorIndex[p.Name.ValueString()]; ok {
+			return i
+		}
+		return len(priorParams)
 	}
 	for i, p := range currentParams {
-		if v, ok := priorValues[p.Name.ValueString()]; ok {
-			currentParams[i].Value = v
+		if j, ok := priorIndex[p.Name.ValueString()]; ok {
+			currentParams[i].Value = priorParams[j].Value
 		}
 	}
+	slices.SortStableFunc(currentParams, func(a, b WebhookParameterModel) int { return rank(a) - rank(b) })
 
 	var d diag.Diagnostics
 	m.Parameters, d = types.ListValueFrom(ctx, types.ObjectType{AttrTypes: webhookParamAttrTypes}, currentParams)
