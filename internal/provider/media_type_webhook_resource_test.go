@@ -1,9 +1,11 @@
 package provider_test
 
 import (
+	"context"
 	"fmt"
 	"testing"
 
+	"github.com/gringolito/terraform-provider-zabbix/internal/client"
 	"github.com/gringolito/terraform-provider-zabbix/internal/testhelper"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
@@ -83,6 +85,7 @@ func TestAccMediaTypeWebhookResource_UpdateParameterValue(t *testing.T) {
 				ConfigStateChecks: []statecheck.StateCheck{
 					statecheck.ExpectKnownValue("zabbix_media_type_webhook.test", tfjsonpath.New("parameters").AtSliceIndex(0).AtMapKey("value"), knownvalue.StringExact("second")),
 				},
+				Check: testAccCheckWebhookParameterInZabbix(cfg, "endpoint", "second"),
 			},
 		},
 	})
@@ -133,6 +136,33 @@ removed {
 				ConfigStateChecks: []statecheck.StateCheck{
 					statecheck.ExpectKnownValue("zabbix_media_type_webhook.test", tfjsonpath.New("parameters").AtSliceIndex(0).AtMapKey("value"), knownvalue.StringExact("configured")),
 				},
+				Check: testAccCheckWebhookParameterInZabbix(cfg, "endpoint", "configured"),
+			},
+		},
+	})
+}
+
+// Zabbix returns parameters in its own order, not the config's; a reordered
+// config with a changed value must still apply (issue #81).
+func TestAccMediaTypeWebhookResource_UpdateReorderedParameters(t *testing.T) {
+	t.Parallel()
+	cfg := testhelper.Setup(t)
+	name := cfg.NamePrefix + "-mt-wh-order"
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccWebhookMediaTypeResourceConfigWithParams(cfg, name, [][2]string{{"a", "a1"}, {"b", "b1"}}),
+			},
+			{
+				Config: testAccWebhookMediaTypeResourceConfigWithParams(cfg, name, [][2]string{{"b", "b1"}, {"a", "a2"}}),
+				ConfigStateChecks: []statecheck.StateCheck{
+					statecheck.ExpectKnownValue("zabbix_media_type_webhook.test", tfjsonpath.New("parameters").AtSliceIndex(0).AtMapKey("name"), knownvalue.StringExact("b")),
+					statecheck.ExpectKnownValue("zabbix_media_type_webhook.test", tfjsonpath.New("parameters").AtSliceIndex(1).AtMapKey("value"), knownvalue.StringExact("a2")),
+				},
+				Check: testAccCheckWebhookParameterInZabbix(cfg, "a", "a2"),
 			},
 		},
 	})
@@ -171,6 +201,59 @@ resource "zabbix_media_type_webhook" "test" {
   ]
 }
 `, cfg.URL, cfg.Token, name, value)
+}
+
+func testAccWebhookMediaTypeResourceConfigWithParams(cfg *testhelper.Config, name string, params [][2]string) string {
+	var list string
+	for _, p := range params {
+		list += fmt.Sprintf(`
+    {
+      name  = %q
+      value = %q
+    },`, p[0], p[1])
+	}
+	return fmt.Sprintf(`
+provider "zabbix" {
+  zabbix_url = %[1]q
+  api_token  = %[2]q
+}
+
+resource "zabbix_media_type_webhook" "test" {
+  name   = %[3]q
+  script = "return 'OK';"
+
+  parameters = [%[4]s
+  ]
+}
+`, cfg.URL, cfg.Token, name, list)
+}
+
+// testAccCheckWebhookParameterInZabbix checks the value Zabbix holds, not the
+// one in state, which Update refills from the plan whatever it sent.
+func testAccCheckWebhookParameterInZabbix(cfg *testhelper.Config, name, want string) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		id := s.RootModule().Resources["zabbix_media_type_webhook.test"].Primary.ID
+		c, err := client.New(context.Background(), cfg.URL, cfg.Token)
+		if err != nil {
+			return err
+		}
+		mt, err := client.MediaTypeGet(context.Background(), c, id)
+		if err != nil {
+			return err
+		}
+		if mt == nil {
+			return fmt.Errorf("media type %s not found in Zabbix", id)
+		}
+		for _, p := range mt.Parameters {
+			if p.Name == name {
+				if p.Value != want {
+					return fmt.Errorf("parameter %q in Zabbix = %q, want %q", name, p.Value, want)
+				}
+				return nil
+			}
+		}
+		return fmt.Errorf("parameter %q not found in Zabbix", name)
+	}
 }
 
 func testAccProviderOnlyConfig(cfg *testhelper.Config) string {
