@@ -207,17 +207,9 @@ func (r *MediaTypeWebhookResource) Update(ctx context.Context, req resource.Upda
 		return
 	}
 
-	var state MediaTypeWebhookModel
-	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
-	if resp.Diagnostics.HasError() {
-		return
-	}
-
-	// Merge state values into plan for any parameter whose value wasn't changed.
-	resp.Diagnostics.Append(restoreWebhookParamValues(ctx, &data, state.Parameters)...)
-	if resp.Diagnostics.HasError() {
-		return
-	}
+	// The plan holds the configured parameter values; send them as they are.
+	// Prior state is no source for them: it holds "" after an import, and the
+	// old value after a change.
 	savedParams := data.Parameters
 
 	mt, diags := webhookModelToMediaType(ctx, data)
