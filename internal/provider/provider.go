@@ -144,6 +144,7 @@ func (p *ZabbixProvider) Resources(_ context.Context) []func() resource.Resource
 		NewTriggerResource,
 		NewAuthenticationResource,
 		NewActionTriggerResource,
+		NewGlobalMacroResource,
 	}
 }
 
@@ -167,6 +168,7 @@ func (p *ZabbixProvider) DataSources(_ context.Context) []func() datasource.Data
 		NewAuthenticationDataSource,
 		NewActionTriggerDataSource,
 		NewUserDataSource,
+		NewGlobalMacroDataSource,
 	}
 }
 
