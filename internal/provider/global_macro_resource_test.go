@@ -2,10 +2,12 @@ package provider_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gringolito/terraform-provider-zabbix/internal/client"
 	"github.com/gringolito/terraform-provider-zabbix/internal/clienttest"
@@ -100,7 +102,10 @@ func TestAccGlobalMacroResource_Secret(t *testing.T) {
 					statecheck.ExpectKnownValue("zabbix_global_macro.test", tfjsonpath.New("value"), knownvalue.StringExact("first")),
 					statecheck.ExpectKnownValue("zabbix_global_macro.test", tfjsonpath.New("type"), knownvalue.StringExact("secret")),
 				},
-				Check: testAccCheckGlobalMacroInZabbix(cfg, macro, client.MacroTypeSecret, "", ""),
+				Check: tfresource.ComposeAggregateTestCheckFunc(
+					testAccCheckGlobalMacroInZabbix(cfg, macro, client.MacroTypeSecret, "", ""),
+					testAccCheckSecretMacroInZabbix(t, cfg, macro, "first"),
+				),
 			},
 			// Change the secret value
 			{
@@ -108,6 +113,7 @@ func TestAccGlobalMacroResource_Secret(t *testing.T) {
 				ConfigStateChecks: []statecheck.StateCheck{
 					statecheck.ExpectKnownValue("zabbix_global_macro.test", tfjsonpath.New("value"), knownvalue.StringExact("second")),
 				},
+				Check: testAccCheckSecretMacroInZabbix(t, cfg, macro, "second"),
 			},
 			// Switch to text: Zabbix must now hold the configured value, which it
 			// would clear if the update left the value out.
@@ -395,6 +401,62 @@ func testAccCheckGlobalMacroInZabbix(cfg *testhelper.Config, macro string, typ c
 		}
 		return nil
 	}
+}
+
+// testAccCheckSecretMacroInZabbix verifies the value Zabbix holds for a secret
+// macro. usermacro.get withholds it, but Zabbix resolves secret macros in webhook
+// script parameters, so a temporary script returns it. It retries because the
+// server only sees a new value after its configuration cache refreshes.
+func testAccCheckSecretMacroInZabbix(t *testing.T, cfg *testhelper.Config, macro, want string) tfresource.TestCheckFunc {
+	return func(_ *terraform.State) error {
+		ctx := context.Background()
+		c := testAccClient(t, cfg)
+
+		var hosts []struct {
+			ID string `json:"hostid"`
+		}
+		if err := testAccCall(ctx, c, "host.get", map[string]any{"output": []string{"hostid"}, "filter": map[string]any{"host": "Zabbix server"}}, &hosts); err != nil {
+			return err
+		}
+		if len(hosts) == 0 {
+			return fmt.Errorf("host \"Zabbix server\" not found")
+		}
+
+		var script struct {
+			IDs []string `json:"scriptids"`
+		}
+		if err := testAccCall(ctx, c, "script.create", map[string]any{
+			"name":       cfg.NamePrefix + "-read-secret",
+			"type":       5, // webhook
+			"scope":      2, // manual host action
+			"command":    "return JSON.parse(value).v;",
+			"parameters": []map[string]any{{"name": "v", "value": macro}},
+		}, &script); err != nil {
+			return err
+		}
+		defer func() { _, _ = c.Call(ctx, "script.delete", script.IDs) }()
+
+		var got string
+		var err error
+		for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(2 * time.Second) {
+			var out struct {
+				Value string `json:"value"`
+			}
+			err = testAccCall(ctx, c, "script.execute", map[string]any{"scriptid": script.IDs[0], "hostid": hosts[0].ID}, &out)
+			if got = out.Value; err == nil && got == want {
+				return nil
+			}
+		}
+		return fmt.Errorf("secret value in Zabbix = %q, want %q (last error: %v)", got, want, err)
+	}
+}
+
+func testAccCall(ctx context.Context, c client.Client, method string, params, out any) error {
+	raw, err := c.Call(ctx, method, params)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(raw, out)
 }
 
 // testAccGlobalMacroResourceConfig renders a zabbix_global_macro. An empty typ
