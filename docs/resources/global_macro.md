@@ -55,7 +55,7 @@ resource "zabbix_global_macro" "vmware_password" {
 ### Required
 
 - `macro` (String) Macro name, in the form `{$NAME}` or `{$NAME:context}`. `NAME` may contain only `A-Z`, `0-9`, `_` and `.`. Must be unique within Zabbix.
-- `value` (String, Sensitive) Macro value. For `vault` macros, the secret path in the form `path:key`.
+- `value` (String, Sensitive) Macro value. For `vault` macros, the secret reference: `path:key` for HashiCorp Vault, or `query:key` for CyberArk.
 
 ### Optional
 

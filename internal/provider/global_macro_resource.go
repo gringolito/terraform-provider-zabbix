@@ -80,7 +80,7 @@ func (r *GlobalMacroResource) Schema(_ context.Context, _ resource.SchemaRequest
 			"value": schema.StringAttribute{
 				Required:            true,
 				Sensitive:           true,
-				MarkdownDescription: "Macro value. For `vault` macros, the secret path in the form `path:key`.",
+				MarkdownDescription: "Macro value. For `vault` macros, the secret reference: `path:key` for HashiCorp Vault, or `query:key` for CyberArk.",
 			},
 			"type": schema.StringAttribute{
 				Optional:            true,
