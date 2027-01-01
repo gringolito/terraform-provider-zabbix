@@ -405,8 +405,11 @@ func testAccCheckGlobalMacroInZabbix(cfg *testhelper.Config, macro string, typ c
 			}
 			return nil
 		}
-		if m.Value == nil || *m.Value != value {
-			return fmt.Errorf("value in Zabbix = %v, want %q", m.Value, value)
+		if m.Value == nil {
+			return fmt.Errorf("zabbix returned no value, want %q", value)
+		}
+		if *m.Value != value {
+			return fmt.Errorf("value in Zabbix = %q, want %q", *m.Value, value)
 		}
 		return nil
 	}
