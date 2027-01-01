@@ -21,7 +21,7 @@ var _ resource.Resource = &GlobalMacroResource{}
 var _ resource.ResourceWithImportState = &GlobalMacroResource{}
 
 // macroNameRegexp matches a user macro name: {$NAME} or {$NAME:context}.
-var macroNameRegexp = regexp.MustCompile(`^\{\$[A-Z0-9_.]+(:.+)?\}$`)
+var macroNameRegexp = regexp.MustCompile(`^\{\$[A-Z0-9_.]+(:.*)?\}$`)
 
 var (
 	macroTypeMap = map[string]client.MacroType{
