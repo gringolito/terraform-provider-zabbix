@@ -182,7 +182,7 @@ func (r *GlobalMacroResource) Update(ctx context.Context, req resource.UpdateReq
 		return
 	}
 
-	// Always send the value: Zabbix clears it when the type changes without one.
+	// Always send the value: Zabbix clears it when the type changes from secret without one.
 	if err := client.GlobalMacroUpdate(ctx, r.client, globalMacroFromModel(data)); err != nil {
 		resp.Diagnostics.AddError("Error updating global macro", err.Error())
 		return
