@@ -278,57 +278,66 @@ func TestAccGlobalMacroResource_InvalidInput(t *testing.T) {
 // ---- Unit tests ----
 
 // TestGlobalMacroResource_UpdateSendsSecretValue verifies that Update sends the
-// planned value of a secret macro. Zabbix never returns secret values, so the
-// acceptance tests can't read it back.
+// planned value of a secret macro, including on the first apply after an import,
+// when the prior state has no value because Zabbix never returns it.
 func TestGlobalMacroResource_UpdateSendsSecretValue(t *testing.T) {
 	t.Parallel()
-	fake := &clienttest.TestClient{Response: map[string]any{"globalmacroids": []string{"3"}}}
 
-	r := provider.NewGlobalMacroResource()
-	cfgResp := &resource.ConfigureResponse{}
-	rc, ok := r.(resource.ResourceWithConfigure)
-	if !ok {
-		t.Fatal("resource does not implement ResourceWithConfigure")
-	}
-	rc.Configure(context.Background(), resource.ConfigureRequest{ProviderData: fake}, cfgResp)
-	if cfgResp.Diagnostics.HasError() {
-		t.Fatalf("Configure: %s", cfgResp.Diagnostics)
-	}
+	for name, prior := range map[string]any{
+		"prior value":  "old",
+		"after import": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fake := &clienttest.TestClient{Response: map[string]any{"globalmacroids": []string{"3"}}}
 
-	schemaResp := &resource.SchemaResponse{}
-	r.Schema(context.Background(), resource.SchemaRequest{}, schemaResp)
-	objType := tftypes.Object{AttributeTypes: map[string]tftypes.Type{
-		"id": tftypes.String, "macro": tftypes.String, "value": tftypes.String, "type": tftypes.String, "description": tftypes.String,
-	}}
-	raw := func(value string) tftypes.Value {
-		return tftypes.NewValue(objType, map[string]tftypes.Value{
-			"id":          tftypes.NewValue(tftypes.String, "3"),
-			"macro":       tftypes.NewValue(tftypes.String, "{$A}"),
-			"value":       tftypes.NewValue(tftypes.String, value),
-			"type":        tftypes.NewValue(tftypes.String, "secret"),
-			"description": tftypes.NewValue(tftypes.String, ""),
+			r := provider.NewGlobalMacroResource()
+			cfgResp := &resource.ConfigureResponse{}
+			rc, ok := r.(resource.ResourceWithConfigure)
+			if !ok {
+				t.Fatal("resource does not implement ResourceWithConfigure")
+			}
+			rc.Configure(context.Background(), resource.ConfigureRequest{ProviderData: fake}, cfgResp)
+			if cfgResp.Diagnostics.HasError() {
+				t.Fatalf("Configure: %s", cfgResp.Diagnostics)
+			}
+
+			schemaResp := &resource.SchemaResponse{}
+			r.Schema(context.Background(), resource.SchemaRequest{}, schemaResp)
+			objType := tftypes.Object{AttributeTypes: map[string]tftypes.Type{
+				"id": tftypes.String, "macro": tftypes.String, "value": tftypes.String, "type": tftypes.String, "description": tftypes.String,
+			}}
+			raw := func(value any) tftypes.Value {
+				return tftypes.NewValue(objType, map[string]tftypes.Value{
+					"id":          tftypes.NewValue(tftypes.String, "3"),
+					"macro":       tftypes.NewValue(tftypes.String, "{$A}"),
+					"value":       tftypes.NewValue(tftypes.String, value),
+					"type":        tftypes.NewValue(tftypes.String, "secret"),
+					"description": tftypes.NewValue(tftypes.String, ""),
+				})
+			}
+
+			req := resource.UpdateRequest{
+				Plan:  tfsdk.Plan{Raw: raw("new"), Schema: schemaResp.Schema},
+				State: tfsdk.State{Raw: raw(prior), Schema: schemaResp.Schema},
+			}
+			resp := &resource.UpdateResponse{State: tfsdk.State{Raw: raw(prior), Schema: schemaResp.Schema}}
+			r.Update(context.Background(), req, resp)
+			if resp.Diagnostics.HasError() {
+				t.Fatalf("Update: %s", resp.Diagnostics)
+			}
+
+			if fake.LastMethod != "usermacro.updateglobal" {
+				t.Fatalf("method = %q, want usermacro.updateglobal", fake.LastMethod)
+			}
+			params, ok := fake.LastParams.(map[string]any)
+			if !ok {
+				t.Fatalf("params type = %T, want map[string]any", fake.LastParams)
+			}
+			if params["value"] != "new" || params["type"] != client.MacroTypeSecret || params["globalmacroid"] != "3" {
+				t.Errorf("unexpected params: %#v", params)
+			}
 		})
-	}
-
-	req := resource.UpdateRequest{
-		Plan:  tfsdk.Plan{Raw: raw("new"), Schema: schemaResp.Schema},
-		State: tfsdk.State{Raw: raw("old"), Schema: schemaResp.Schema},
-	}
-	resp := &resource.UpdateResponse{State: tfsdk.State{Raw: raw("old"), Schema: schemaResp.Schema}}
-	r.Update(context.Background(), req, resp)
-	if resp.Diagnostics.HasError() {
-		t.Fatalf("Update: %s", resp.Diagnostics)
-	}
-
-	if fake.LastMethod != "usermacro.updateglobal" {
-		t.Fatalf("method = %q, want usermacro.updateglobal", fake.LastMethod)
-	}
-	params, ok := fake.LastParams.(map[string]any)
-	if !ok {
-		t.Fatalf("params type = %T, want map[string]any", fake.LastParams)
-	}
-	if params["value"] != "new" || params["type"] != client.MacroTypeSecret || params["globalmacroid"] != "3" {
-		t.Errorf("unexpected params: %#v", params)
 	}
 }
 
